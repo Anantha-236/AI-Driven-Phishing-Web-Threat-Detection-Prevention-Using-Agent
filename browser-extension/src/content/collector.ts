@@ -5,6 +5,7 @@ import { extractFeatureVector } from "../features/extractor";
 import { DynamicDOMObserver } from "./observer";
 import { createTypedEvents } from "./typed-events";
 import { createContentEventQueue } from "../core/tsfeg";
+import { scanPageLinks } from "./link-scanner";
 
 if (typeof window !== "undefined" && typeof document !== "undefined" && (location.hostname === "127.0.0.1" || location.hostname === "localhost")) {
   document.documentElement?.setAttribute(
@@ -203,6 +204,39 @@ export function handleCollectionCycle(doc: Document = document): EvidenceCollect
   return collection;
 }
 
+let pageLinkScanRevision = 0;
+let lastPageLinkScanSignature: string | null = null;
+let pageLinkScanTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scanAndReportPageLinks(doc: Document, force = false): Promise<void> {
+  const scan = scanPageLinks(doc);
+  const signature = JSON.stringify(scan.links);
+  if (!force && signature === lastPageLinkScanSignature) return Promise.resolve();
+  lastPageLinkScanSignature = signature;
+
+  return chrome.runtime.sendMessage({
+    type: 'PAGE_LINK_SCAN',
+    revision: ++pageLinkScanRevision,
+    scanned_count: scan.scannedCount,
+    hidden_count: scan.hiddenCount,
+    complete: scan.complete,
+    links: scan.links,
+  }).then(response => {
+    if (!response?.ok) throw new Error('Service worker rejected page link scan');
+  }).catch(error => {
+    console.warn('[CAPSTONE-1] Page link scan handoff failed:', error);
+    throw error;
+  });
+}
+
+function schedulePageLinkScan(doc: Document): void {
+  if (pageLinkScanTimer !== null) clearTimeout(pageLinkScanTimer);
+  pageLinkScanTimer = setTimeout(() => {
+    pageLinkScanTimer = null;
+    void scanAndReportPageLinks(doc).catch(() => {});
+  }, 100);
+}
+
 // Auto-run and attach lifecycle observers in browser content script environment
 const isTestingEnvironment = typeof process !== "undefined" && !!process.env?.VITEST;
 
@@ -259,7 +293,9 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && !isTesti
           }
           if (runtimeMessage.type === "REQUEST_COLLECTION") {
             handleCollectionCycle(document);
-            sendResponse({ ok: true });
+            void scanAndReportPageLinks(document, true)
+              .then(() => sendResponse({ ok: true }))
+              .catch(() => sendResponse({ ok: false }));
             return true;
           }
         } catch (error) {
@@ -271,38 +307,46 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && !isTesti
 
     // 1. Initial collection at document_start
     handleCollectionCycle(document);
+    void scanAndReportPageLinks(document).catch(() => {});
 
     // 2. Event-driven collection when DOM is parsed
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", () => {
         handleCollectionCycle(document);
+        void scanAndReportPageLinks(document).catch(() => {});
       });
       window.addEventListener("load", () => {
         handleCollectionCycle(document);
+        void scanAndReportPageLinks(document).catch(() => {});
       });
     }
 
     // 3. Re-collect when the user navigates in-place or loads a new page
     window.addEventListener("pageshow", () => {
       handleCollectionCycle(document);
+      void scanAndReportPageLinks(document).catch(() => {});
     });
     window.addEventListener("hashchange", () => {
       handleCollectionCycle(document);
+      void scanAndReportPageLinks(document).catch(() => {});
     });
 
     // 4. Dynamic DOM mutation observation for runtime changes
     const observer = new DynamicDOMObserver(() => {
       typed.scan(true);
       handleCollectionCycle(document);
+      schedulePageLinkScan(document);
     }, 0, document);
 
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", () => {
         typed.scan();
+        void scanAndReportPageLinks(document).catch(() => {});
         observer.start();
       }, { once: true });
     } else {
       observer.start();
+      void scanAndReportPageLinks(document).catch(() => {});
     }
 
   } catch (err) {

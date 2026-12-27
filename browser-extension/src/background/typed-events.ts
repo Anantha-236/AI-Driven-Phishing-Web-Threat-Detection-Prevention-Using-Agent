@@ -39,6 +39,25 @@ export interface AgentRuntimeSnapshot {
   updated_at: number;
 }
 
+interface LinkScanSnapshot {
+  scanned_count: number;
+  hidden_count: number;
+  same_host_count: number;
+  cross_host_count: number;
+  same_host_redirect_count: number;
+  cross_host_redirect_count: number;
+  finding_count: number;
+  known_malicious_count: number;
+  complete: boolean;
+  findings: Array<{ reputation: string; reasons?: string[]; [key: string]: unknown }>;
+  updated_at: number;
+}
+
+interface StoredLinkScan extends LinkScanSnapshot {
+  document_id: string;
+  frame_id: number;
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -113,6 +132,40 @@ export function installTypedEvents() {
 
   async function clearAgentRuntime(tab: number): Promise<void> {
     await chrome.storage.session.remove(`${AGENT_RUNTIME_PREFIX}${tab}`);
+  }
+
+  async function readLinkScanReport(tab: number): Promise<LinkScanSnapshot | null> {
+    const frames = await chrome.webNavigation.getAllFrames({ tabId: tab }).catch(() => null);
+    if (!frames?.length) return null;
+
+    const keys = frames
+      .filter(frame => typeof frame.documentId === 'string')
+      .map(frame => `link-scan:${tab}:${frame.frameId}`);
+    if (!keys.length) return null;
+
+    const stored = await chrome.storage.session.get(keys);
+    const reports = frames.flatMap(frame => {
+      const report = stored[`link-scan:${tab}:${frame.frameId}`] as StoredLinkScan | undefined;
+      return report && report.document_id === frame.documentId ? [report] : [];
+    });
+    if (!reports.length) return null;
+
+    const findings = reports.flatMap(report =>
+      (report.findings ?? []).map(finding => ({ ...finding, frame_id: report.frame_id })),
+    );
+    return {
+      scanned_count: reports.reduce((sum, report) => sum + (report.scanned_count || 0), 0),
+      hidden_count: reports.reduce((sum, report) => sum + (report.hidden_count || 0), 0),
+      same_host_count: reports.reduce((sum, report) => sum + (report.same_host_count || 0), 0),
+      cross_host_count: reports.reduce((sum, report) => sum + (report.cross_host_count || 0), 0),
+      same_host_redirect_count: reports.reduce((sum, report) => sum + (report.same_host_redirect_count || 0), 0),
+      cross_host_redirect_count: reports.reduce((sum, report) => sum + (report.cross_host_redirect_count || 0), 0),
+      finding_count: reports.reduce((sum, report) => sum + (report.finding_count || 0), 0),
+      known_malicious_count: reports.reduce((sum, report) => sum + (report.known_malicious_count || 0), 0),
+      complete: reports.length === frames.length && reports.every(report => report.complete === true),
+      findings: findings.slice(0, 100),
+      updated_at: Math.max(...reports.map(report => report.updated_at || 0)),
+    };
   }
 
   function reportReason(report: EventSecurityReport): string {
@@ -574,3 +627,5 @@ export function installTypedEvents() {
 
   return recorder;
 }
+        const linkScan = await readLinkScanReport(tab);
+          link_scan: linkScan,

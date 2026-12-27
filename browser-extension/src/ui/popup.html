@@ -193,6 +193,37 @@
       margin-top: 4px;
     }
 
+    .link-scan-card {
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 10px;
+      margin-bottom: 12px;
+    }
+
+    .link-scan-title {
+      font-weight: 700;
+      margin-bottom: 5px;
+    }
+
+    .link-scan-meta {
+      color: var(--text-muted);
+      font-size: 11px;
+      margin-bottom: 6px;
+    }
+
+    .link-scan-findings {
+      margin-left: 18px;
+      max-height: 180px;
+      overflow-y: auto;
+      font-size: 11px;
+    }
+
+    .link-scan-findings li {
+      margin: 4px 0;
+      overflow-wrap: anywhere;
+    }
+
     /* Action Advice Box */
     .advice-box {
       border-radius: var(--radius-md);
@@ -505,6 +536,16 @@
       </div>
     </details>
   </div>
+
+  <section id="link-scan-container" class="link-scan-card" style="display: none;">
+    <div class="link-scan-title">Page link scan</div>
+    <div id="link-scan-summary" class="link-scan-meta"></div>
+    <ul id="link-scan-findings" class="link-scan-findings"></ul>
+    <div class="link-scan-meta" style="margin-top: 6px;">
+      Redirect destinations are parsed from link URLs only. Server-side redirects are not followed.
+      Host comparisons are exact hostnames, not registrable domains. A cross-host redirect is a review signal, not proof of phishing.
+    </div>
+  </section>
 
   <!-- Idle State (When no webpage is active) -->
   <div id="status-idle" class="status-idle">

@@ -55,6 +55,30 @@ interface AgentRuntimeSnapshot {
   updated_at: number;
 }
 
+interface PageLinkFinding {
+  index: number;
+  frame_id: number;
+  kind: string;
+  target_host: string | null;
+  redirect_host: string | null;
+  redirect_relation: 'SAME_HOST' | 'CROSS_HOST' | 'UNRESOLVED' | null;
+  reputation: 'KNOWN_MALICIOUS' | 'NO_MATCH' | 'UNAVAILABLE';
+  reasons: string[];
+}
+
+interface PageLinkScanSnapshot {
+  scanned_count: number;
+  hidden_count: number;
+  same_host_count: number;
+  cross_host_count: number;
+  same_host_redirect_count: number;
+  cross_host_redirect_count: number;
+  finding_count: number;
+  known_malicious_count: number;
+  complete: boolean;
+  findings: PageLinkFinding[];
+}
+
 let latestResponse: any = null;
 let protectionStatus: any = null;
 
@@ -348,6 +372,66 @@ function render(report: EventSecurityReport | null) {
   );
 }
 
+const linkReasonLabels: Record<string, string> = {
+  KNOWN_MALICIOUS_INDICATOR: 'Exact URL matches a known malicious indicator.',
+  HTTPS_DOWNGRADE: 'This HTTPS page links to an unencrypted HTTP URL.',
+  POSSIBLE_BRAND_IMPERSONATION: 'The hostname resembles a known brand; this is only a clue.',
+  CROSS_HOST_REDIRECT: 'The URL embeds a redirect to a different hostname.',
+  SAME_HOST_REDIRECT: 'The URL embeds a redirect that remains on the same hostname.',
+  REDIRECT_DESTINATION_UNRESOLVED: 'The URL looks like a redirect, but its destination is not visible.',
+  URL_CONTAINS_CREDENTIALS: 'The URL contains user information before the hostname.',
+  ACTIVE_OR_NON_WEB_LINK: 'This link uses an active or non-web URL scheme.',
+  HIDDEN_LINK: 'The link is hidden in the page layout.',
+  INVALID_LINK_TARGET: 'The link target could not be parsed.',
+};
+
+function renderLinkScan(scan: PageLinkScanSnapshot | null) {
+  const container = document.getElementById('link-scan-container');
+  if (!container) return;
+  container.style.display = scan ? 'block' : 'none';
+  if (!scan) return;
+
+  set(
+    'link-scan-summary',
+    `${scan.scanned_count} links scanned across frames; ${scan.hidden_count} hidden; ` +
+      `${scan.same_host_count} point to the same hostname; ${scan.cross_host_count} point to another hostname; ` +
+      `${scan.cross_host_redirect_count} cross-host redirects; ` +
+      `${scan.same_host_redirect_count} same-host redirects. ` +
+      `${scan.known_malicious_count} exact known-threat matches; ${scan.finding_count} review findings` +
+      `${scan.finding_count > 100 ? ' (showing the first 100).' : '.'} ` +
+      `${scan.complete ? 'Scan complete.' : 'Some page/frame links were not scanned.'}`,
+  );
+
+  const list = document.getElementById('link-scan-findings');
+  if (!list) return;
+  list.replaceChildren();
+  for (const finding of scan.findings) {
+    const item = document.createElement('li');
+    const location = `Frame ${finding.frame_id}, link #${finding.index} (${finding.kind})`;
+    const destination = finding.redirect_host
+      ? `${finding.target_host ?? 'unknown'} → ${finding.redirect_host} (${finding.redirect_relation?.toLowerCase()})`
+      : finding.target_host ?? 'non-web or unknown destination';
+    const reasons = finding.reasons
+      .map(reason => linkReasonLabels[reason] ?? human(reason))
+      .join(' ');
+    item.textContent = `${location}: ${destination}. ${reasons}`;
+    list.append(item);
+  }
+  if (!scan.findings.length) {
+    const item = document.createElement('li');
+    item.textContent = 'No link findings from the available local checks. This is not a guarantee that every destination is safe.';
+    list.append(item);
+  }
+}
+
+function showLinkScanMessage(message: string) {
+  const container = document.getElementById('link-scan-container');
+  if (container) container.style.display = 'block';
+  const list = document.getElementById('link-scan-findings');
+  if (list) list.replaceChildren();
+  set('link-scan-summary', message);
+}
+
 async function refresh() {
   try {
     const [response, protection] = await Promise.all([
@@ -359,6 +443,11 @@ async function refresh() {
     protectionStatus = protection?.protection;
 
     render(response?.report ?? null);
+    renderLinkScan(response?.link_scan ?? null);
+    const statusIdle = document.getElementById('status-idle');
+    if (statusIdle) {
+      statusIdle.style.display = response?.report || response?.link_scan ? 'none' : 'block';
+    }
     renderAgentRuntime(response?.agent_runtime ?? null);
 
     const d = response?.delivery;
@@ -411,7 +500,30 @@ async function refresh() {
   }
 }
 
-document.getElementById('btn-refresh')?.addEventListener('click', () => void refresh());
+document.getElementById('btn-refresh')?.addEventListener('click', async () => {
+  const button = document.getElementById('btn-refresh') as HTMLButtonElement;
+  button.disabled = true;
+  try {
+    const activeTab = (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+    if (activeTab?.id === undefined) {
+      showLinkScanMessage('No active browser tab is available to scan.');
+      return;
+    }
+
+    const result = await chrome.tabs.sendMessage(activeTab.id, { type: 'REQUEST_COLLECTION' });
+    if (!result?.ok) {
+      throw new Error('The active page did not accept the scan request.');
+    }
+    await refresh();
+  } catch (error) {
+    console.warn('[CAPSTONE-1] Manual page rescan failed:', error);
+    showLinkScanMessage(
+      'Could not rescan this tab. The page may be restricted or the extension content script may not be available.',
+    );
+  } finally {
+    button.disabled = false;
+  }
+});
 
 document.getElementById('btn-retry')?.addEventListener('click', async () => {
   const button = document.getElementById('btn-retry') as HTMLButtonElement;

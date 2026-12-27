@@ -6,7 +6,18 @@ import { installThreatBlocking } from '../core/enforcement';
 const protection = installThreatBlocking();
 import { ServiceWorkerOnnxAdapter } from "../core/service-worker-onnx-adapter";
 import { FeatureVector, ModelResult } from "../core/schema/types";
+import { safeOrigin } from "../core/tsfeg";
 import type { EventSecurityReport } from '../core/assessment';
+import { analyzeLinkTarget } from '../core/link-analysis';
+import type { PageLinkCandidate } from '../content/link-scanner';
+
+function isPageLinkCandidate(value: unknown): value is PageLinkCandidate {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.href === 'string' && candidate.href.length <= 4096 &&
+    Number.isInteger(candidate.index) && typeof candidate.kind === 'string' &&
+    candidate.kind.length <= 40 && typeof candidate.hidden === 'boolean';
+}
 
 function createObservationPayload(evidence: any, detection: DetectionResult) {
   return {
@@ -153,6 +164,161 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   try {
     const runtimeMessage = message as { type?: string; payload?: unknown };
+
+    if (runtimeMessage.type === 'PAGE_LINK_SCAN') {
+      const tabId = _sender.tab?.id;
+      const frameId = _sender.frameId;
+      const documentId = _sender.documentId;
+      const scan = message as {
+        revision?: number;
+        scanned_count?: number;
+        hidden_count?: number;
+        complete?: boolean;
+        links?: unknown;
+      };
+      const revision = scan.revision;
+      const scannedCount = scan.scanned_count;
+      const hiddenCount = scan.hidden_count;
+      const links = Array.isArray(scan.links) ? scan.links : null;
+
+      if (typeof tabId !== 'number' || typeof frameId !== 'number' ||
+        typeof documentId !== 'string' || typeof revision !== 'number' ||
+        !Number.isInteger(revision) || typeof scannedCount !== 'number' ||
+        !Number.isInteger(scannedCount) || scannedCount < 0 ||
+        typeof hiddenCount !== 'number' || !Number.isInteger(hiddenCount) ||
+        hiddenCount < 0 || typeof scan.complete !== 'boolean' || !links ||
+        links.length > 5000 || !links.every(isPageLinkCandidate)) {
+        sendResponse({ ok: false });
+        return false;
+      }
+      const candidates = links as PageLinkCandidate[];
+
+      const pageOrigin = safeOrigin(_sender.origin || _sender.url);
+      if (!pageOrigin) {
+        sendResponse({ ok: false });
+        return false;
+      }
+
+      void (async () => {
+        const currentFrame = await chrome.webNavigation.getFrame({ tabId, frameId }).catch(() => null);
+        if (currentFrame?.documentId !== documentId) return;
+
+        const analyzed = candidates.map(link => ({
+          link,
+          analysis: analyzeLinkTarget(link.href, pageOrigin),
+        }));
+        const lookupUrls = [...new Set(analyzed.flatMap(item => item.analysis.lookupUrls))];
+        const reputation = await protection.lookupMany(lookupUrls);
+        const statuses = new Map(lookupUrls.map((url, index) => [url, reputation[index]?.status]));
+
+        const allFindings = analyzed.flatMap(({ link, analysis }) => {
+          const knownMatch = analysis.lookupUrls.some(url => statuses.get(url) === 'KNOWN_MALICIOUS');
+          const reasons = [...analysis.reasons];
+          if (link.hidden) reasons.push('HIDDEN_LINK');
+          if (knownMatch) reasons.unshift('KNOWN_MALICIOUS_INDICATOR');
+
+          if (!reasons.length) return [];
+          return [{
+            index: link.index,
+            kind: link.kind,
+            hidden: link.hidden,
+            target_host: analysis.targetHost,
+            same_host_as_page: analysis.sameHostAsPage,
+            redirect_host: analysis.redirectTargetHost,
+            redirect_relation: analysis.redirectRelation,
+            reputation: knownMatch
+              ? 'KNOWN_MALICIOUS'
+              : analysis.lookupUrls.some(url => statuses.get(url) === 'UNAVAILABLE')
+                ? 'UNAVAILABLE'
+                : 'NO_MATCH',
+            reasons: [...new Set(reasons)],
+          }];
+        });
+        const findings = allFindings.slice(0, 100);
+
+        const sameHostCount = analyzed.filter(item =>
+          item.analysis.targetHost && item.analysis.pageHost &&
+          item.analysis.targetHost === item.analysis.pageHost
+        ).length;
+        const crossHostCount = analyzed.filter(item =>
+          item.analysis.targetHost && item.analysis.pageHost &&
+          item.analysis.targetHost !== item.analysis.pageHost
+        ).length;
+        const crossHostRedirectCount = analyzed.filter(item =>
+          item.analysis.redirectRelation === 'CROSS_HOST'
+        ).length;
+        const sameHostRedirectCount = analyzed.filter(item =>
+          item.analysis.redirectRelation === 'SAME_HOST'
+        ).length;
+        const key = `link-scan:${tabId}:${frameId}`;
+        const previous = (await chrome.storage.session.get(key))[key];
+        if (previous?.document_id === documentId && previous.revision > revision) return;
+
+        await chrome.storage.session.set({
+          [key]: {
+            revision,
+            document_id: documentId,
+            frame_id: frameId,
+            page_host: new URL(pageOrigin).hostname,
+            scanned_count: scannedCount,
+            hidden_count: hiddenCount,
+            complete: scan.complete,
+            same_host_count: sameHostCount,
+            cross_host_count: crossHostCount,
+            same_host_redirect_count: sameHostRedirectCount,
+            cross_host_redirect_count: crossHostRedirectCount,
+            finding_count: allFindings.length,
+            known_malicious_count: allFindings.filter(
+              finding => finding.reputation === 'KNOWN_MALICIOUS',
+            ).length,
+            findings,
+            updated_at: Date.now(),
+          },
+        });
+
+        const malicious = allFindings.some(finding => finding.reputation === 'KNOWN_MALICIOUS');
+        const needsReview = allFindings.some(finding =>
+          finding.reasons.some(reason => reason !== 'SAME_HOST_REDIRECT')
+        );
+        if (chrome.action) {
+          const currentMainFrame = await chrome.webNavigation.getFrame({ tabId, frameId: 0 }).catch(() => null);
+          const currentReport = (await chrome.storage.session.get(`security-report:${tabId}`))[`security-report:${tabId}`] as EventSecurityReport | undefined;
+          const pageThreat = currentReport && currentMainFrame?.documentId === currentReport.document_id
+            ? currentReport.threatLevel
+            : 'insufficient_evidence';
+          const effectiveThreat = malicious || pageThreat === 'malicious'
+            ? 'malicious'
+            : pageThreat;
+          const linkReview = needsReview && effectiveThreat !== 'malicious';
+          const badgeText = effectiveThreat === 'malicious'
+            ? 'RISK'
+            : linkReview
+              ? 'LINK'
+              : effectiveThreat === 'suspicious'
+                ? 'WARN'
+                : effectiveThreat === 'benign'
+                  ? 'SAFE'
+                  : '';
+          const badgeColor = effectiveThreat === 'malicious'
+            ? '#EF4444'
+            : linkReview || effectiveThreat === 'suspicious'
+              ? '#F59E0B'
+              : '#10B981';
+          const title = malicious
+            ? 'CAPSTONE-1: A known malicious link was found on this page'
+            : linkReview
+              ? 'CAPSTONE-1: Review page link scan findings'
+              : `CAPSTONE-1: Page link scan complete (${pageThreat})`;
+          void chrome.action.setBadgeText({ tabId, text: badgeText });
+          void chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColor });
+          void chrome.action.setTitle({ tabId, title });
+        }
+      })().then(() => sendResponse({ ok: true })).catch(error => {
+        console.warn('[CAPSTONE-1] Page link analysis failed:', error);
+        sendResponse({ ok: false });
+      });
+      return true;
+    }
 
     if (runtimeMessage.type === 'GET_PROTECTION_STATUS' || runtimeMessage.type === 'REFRESH_PHISHING_FEED') {
       if (!_sender.url?.startsWith(chrome.runtime.getURL(''))) { sendResponse({ ok: false }); return false; }

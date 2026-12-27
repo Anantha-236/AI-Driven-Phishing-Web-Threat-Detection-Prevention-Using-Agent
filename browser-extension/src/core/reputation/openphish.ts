@@ -103,6 +103,7 @@ function snapshotToLegacy(snapshot: ReputationSnapshot): ProtectionStatus {
 }
 
 export function createOpenPhishProvider(): ReputationProvider & {
+  lookupMany(urlValues: string[]): Promise<ReputationResult[]>;
   legacyStatus(): Promise<ProtectionStatus>;
   legacyRefresh(force?: boolean): Promise<ProtectionStatus>;
 } {
@@ -208,46 +209,61 @@ export function createOpenPhishProvider(): ReputationProvider & {
     return active;
   }
 
-  async function lookup(urlValue: string): Promise<ReputationResult> {
+  async function lookupMany(urlValues: string[]): Promise<ReputationResult[]> {
     const checkedAt = Date.now();
 
     try {
       const current = await status();
       if (current.state !== 'ACTIVE') {
-        return {
+        return urlValues.map(() => ({
           providerId: 'openphish-community',
           source: 'OpenPhish Community',
           status: 'UNAVAILABLE',
           checkedAt,
           matchedUrl: null,
-        };
+        }));
       }
 
-      const url = new URL(urlValue);
-      url.hash = '';
-      const exactFilter = `|${url.href}|`;
       const rules = await getFeedRules();
-      const matched = rules.some(rule =>
-        rule.condition.urlFilter === exactFilter &&
-        rule.condition.isUrlFilterCaseSensitive === true
-      );
+      const exactFilters = new Set(rules
+        .filter(rule => rule.condition.isUrlFilterCaseSensitive === true)
+        .map(rule => rule.condition.urlFilter));
 
-      return {
-        providerId: 'openphish-community',
-        source: 'OpenPhish Community',
-        status: matched ? 'KNOWN_MALICIOUS' : 'NO_MATCH',
-        checkedAt,
-        matchedUrl: matched ? url.href : null,
-      };
+      return urlValues.map(urlValue => {
+        try {
+          const url = new URL(urlValue);
+          url.hash = '';
+          const matched = exactFilters.has(`|${url.href}|`);
+          return {
+            providerId: 'openphish-community',
+            source: 'OpenPhish Community',
+            status: matched ? 'KNOWN_MALICIOUS' as const : 'NO_MATCH' as const,
+            checkedAt,
+            matchedUrl: matched ? url.href : null,
+          };
+        } catch {
+          return {
+            providerId: 'openphish-community',
+            source: 'OpenPhish Community',
+            status: 'UNAVAILABLE' as const,
+            checkedAt,
+            matchedUrl: null,
+          };
+        }
+      });
     } catch {
-      return {
+      return urlValues.map(() => ({
         providerId: 'openphish-community',
         source: 'OpenPhish Community',
         status: 'UNAVAILABLE',
         checkedAt,
         matchedUrl: null,
-      };
+      }));
     }
+  }
+
+  async function lookup(urlValue: string): Promise<ReputationResult> {
+    return (await lookupMany([urlValue]))[0];
   }
 
   return {
@@ -256,6 +272,7 @@ export function createOpenPhishProvider(): ReputationProvider & {
     status,
     refresh,
     lookup,
+    lookupMany,
     async legacyStatus() {
       return snapshotToLegacy(await status());
     },
@@ -281,5 +298,6 @@ export function installOpenPhishProtection() {
     status: () => provider.legacyStatus(),
     refresh: (force = false) => provider.legacyRefresh(force),
     lookup: (url: string) => provider.lookup(url),
+    lookupMany: (urls: string[]) => provider.lookupMany(urls),
   };
 }

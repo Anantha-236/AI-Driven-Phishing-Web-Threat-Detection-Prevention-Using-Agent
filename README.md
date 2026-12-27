@@ -31,6 +31,8 @@ An independent DNR layer downloads [OpenPhish Community indicators](https://open
 
 The collector does not access field values, cookies, authorization headers, request bodies or clipboard data. Structural names/labels are used locally for category classification and are excluded from telemetry. Origin metadata excludes paths, queries, fragments and userinfo. Strict event/report schemas reject unknown fields and free-text metadata; validation responses do not echo rejected input.
 
+The page-link scanner checks rendered anchors and area links in accessible frames and open shadow roots, including hidden links and links wrapping images, icons or files. It locally parses common redirect parameters, compares exact hostnames, and checks URLs against the already-downloaded local indicator rules. It does not open links, resolve server-side redirects, inspect attachment contents, or send browsing/email URLs to a reputation service or the backend. Only host-level findings and counts are kept in extension session storage; scans are marked incomplete above 5,000 links per frame.
+
 Unit tests use throwing value getters. Controlled Chromium tests check dummy sentinels in extension telemetry, storage, sampled console messages and exact-session PostgreSQL evidence. These scoped checks do not prove every possible hostile-page or lifecycle case.
 
 ## Run locally

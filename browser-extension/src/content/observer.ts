@@ -2,8 +2,9 @@ import { collectOpenRoots, queryAcrossOpenRoots, type ObservableRoot } from './s
 
 export type OnEvidenceCallback = () => void;
 
-const RELEVANT_SELECTOR = 'form,input,select,textarea,base,title,h1,h2,button';
-const ATTRIBUTE_FILTER = ['type', 'action', 'autocomplete', 'method', 'src', 'name', 'id', 'form', 'formaction', 'aria-label', 'placeholder', 'href'];
+const RELEVANT_SELECTOR = 'form,input,select,textarea,base,title,h1,h2,button,a[href],area[href],svg,img';
+const LINK_SELECTOR = 'a[href],area[href]';
+const ATTRIBUTE_FILTER = ['type', 'action', 'autocomplete', 'method', 'src', 'name', 'id', 'form', 'formaction', 'aria-label', 'placeholder', 'href', 'xlink:href', 'hidden', 'aria-hidden', 'class', 'style'];
 
 function setObserverMarker(name: string, value: Record<string, unknown> | string): void {
   if (typeof document === 'undefined') return;
@@ -20,7 +21,8 @@ function nodeContainsRelevantEvidence(node: Node): boolean {
   if (node.nodeType !== Node.ELEMENT_NODE) return false;
   const element = node as Element;
   const tagName = element.tagName.toLowerCase();
-  if (['form', 'input', 'select', 'textarea', 'base', 'title', 'h1', 'h2', 'button'].includes(tagName)) return true;
+  if (['form', 'input', 'select', 'textarea', 'base', 'title', 'h1', 'h2', 'button', 'a', 'area', 'svg', 'img'].includes(tagName)) return true;
+  if (element.closest(LINK_SELECTOR)) return true;
   if (element.querySelector(RELEVANT_SELECTOR)) return true;
   return !!element.shadowRoot;
 }
@@ -98,7 +100,12 @@ export class DynamicDOMObserver {
           !mutation.target.parentElement?.closest('input,textarea,select,[contenteditable]');
       } else if (mutation.type === 'attributes') {
         const attribute = mutation.attributeName?.toLowerCase() ?? '';
-        if (ATTRIBUTE_FILTER.includes(attribute)) isRelevant = true;
+        if (attribute === 'class' || attribute === 'style') {
+          const element = mutation.target as Element;
+          if (element.matches(LINK_SELECTOR) || element.querySelector(LINK_SELECTOR)) isRelevant = true;
+        } else if (ATTRIBUTE_FILTER.includes(attribute)) {
+          isRelevant = true;
+        }
       }
 
       if (isRelevant) break;
