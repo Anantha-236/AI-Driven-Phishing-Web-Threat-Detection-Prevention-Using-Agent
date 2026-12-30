@@ -10,6 +10,7 @@ import { safeOrigin } from "../core/tsfeg";
 import type { EventSecurityReport } from '../core/assessment';
 import { analyzeLinkTarget } from '../core/link-analysis';
 import type { PageLinkCandidate } from '../content/link-scanner';
+import { getApiBaseUrl } from '../core/backend-config';
 
 function isPageLinkCandidate(value: unknown): value is PageLinkCandidate {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -81,7 +82,7 @@ function createObservationPayload(evidence: any, detection: DetectionResult) {
 
 async function persistObservationToBackend(evidence: any, detection: DetectionResult): Promise<void> {
   const payload = createObservationPayload(evidence, detection);
-  const backendUrl = "http://127.0.0.1:8000/api/v1/observations";
+  const backendUrl = `${await getApiBaseUrl()}/api/v1/observations`;
 
   try {
     const response = await fetch(backendUrl, {
@@ -201,7 +202,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       void (async () => {
         const currentFrame = await chrome.webNavigation.getFrame({ tabId, frameId }).catch(() => null);
-        if (currentFrame?.documentId !== documentId) return;
+        if (currentFrame?.documentId !== documentId) {
+          sendResponse({ ok: true, ignored: 'stale-document' });
+          return;
+        }
 
         const analyzed = candidates.map(link => ({
           link,
@@ -252,7 +256,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         ).length;
         const key = `link-scan:${tabId}:${frameId}`;
         const previous = (await chrome.storage.session.get(key))[key];
-        if (previous?.document_id === documentId && previous.revision > revision) return;
+        if (previous?.document_id === documentId && previous.revision > revision) {
+          sendResponse({ ok: true, ignored: 'stale-revision' });
+          return;
+        }
 
         await chrome.storage.session.set({
           [key]: {

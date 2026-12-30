@@ -15,7 +15,9 @@
     "alarms"
   ],
   "host_permissions": [
-    "<all_urls>"
+    "<all_urls>",
+    "https://ai-driven-phishing-web-threat-detection.onrender.com/*",
+    "http://127.0.0.1:8000/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"

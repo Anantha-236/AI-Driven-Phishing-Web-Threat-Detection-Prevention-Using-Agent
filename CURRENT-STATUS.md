@@ -1,5 +1,26 @@
 # CAPSTONE-1 current status
 
+## 2026-12-30 Rust baseline benchmark
+
+The Rust `control-plane` workspace is now the deployment baseline for the
+controlled hosted prototype. It remains stateless: `POST /api/v1/assessments`
+and event-storage routes return `503 STORAGE_DISABLED`, and `DB_ENABLED=true`
+fails startup until persistent storage is implemented.
+
+Local benchmark on Windows, 100 warmed `POST /api/v1/agent/assess` requests
+against a valid single-document payload:
+
+| Implementation | Mean | p50 | p95 | p99 | Idle working set |
+|---|---:|---:|---:|---:|---:|
+| Rust release control plane | 0.83 ms | 0.76 ms | 1.08 ms | 1.41 ms | 9.45 MB |
+| Python FastAPI backend | 80.88 ms | 73.79 ms | 168.81 ms | 187.98 ms | 62.84 MB |
+
+The Rust release binary is 7,689,728 bytes. The initial release build completed
+in 4 minutes 59 seconds on this machine. These loopback numbers do not establish
+hosted Render latency, real-world throughput, cold-start behavior, or classifier
+accuracy. The Render instance is a controlled research prototype, not a
+production security service.
+
 Status date: 2026-09-11. **Working controlled research prototype; full research completion is not established.**
 
 The active implementation scope is [implementation_plan.md](implementation_plan.md). Historical Stage and M0/M1 evidence files remain unchanged. The current checks write ordinary generated artifacts under `.runtime/` and `test-results/`.

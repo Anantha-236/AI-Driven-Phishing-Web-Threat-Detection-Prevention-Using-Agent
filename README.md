@@ -73,6 +73,16 @@ node scripts/verify-tsfeg.mjs
 
 Browser/integration tests create controlled PostgreSQL records. Playwright manages loopback test servers when they are not already running. Restart an existing backend after schema/source changes. The standalone proof starts its own backend and writes `.runtime/tsfeg-verification.json`; historical Stage/M0/M1 reports remain unchanged.
 
+The Rust control-plane baseline is deployed through `render.yaml` as a
+stateless controlled prototype. Benchmark the running local endpoints with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/benchmark-assess.ps1
+```
+
+The benchmark script uses only a valid synthetic event and reports mean/p50/p95/p99
+latency. It does not create real user or phishing data.
+
 The historical comparison reports Logistic Regression, Random Forest and Gradient Boosting on identical flat/relationship inputs, template-family holdout, a limited chronological layout holdout, precision, recall, F1, average precision, PR-AUC, ROC-AUC, FPR and FNR. Missing meaningful domain/brand groups are reported as unavailable. The 24 authored episodes do not establish real-world accuracy or calibration.
 
 The bundled model's exact training input is preserved locally as `.runtime/event-model-training-dataset.json`; its SHA-256 matches the model artifact's `dataset_sha256`. Browser test runs replace `event-dataset-latest.json` with a new collection, so that file need not match the bundled model. To reproduce the recorded comparison, pass the preserved training input to the training command. These ignored local artifacts must be included separately when sharing experiment evidence.

@@ -467,8 +467,12 @@ async function refresh() {
         ? `${
             !d.checked_at
               ? 'Checking research backend.'
-              : d.backend_connected
-                ? 'Backend and PostgreSQL reachable.'
+              :               d.backend_connected
+                ? d.persistence === 'disabled'
+                  ? 'Backend reachable; persistent storage disabled.'
+                  : d.persistence === 'enabled'
+                    ? 'Backend and persistent storage reachable.'
+                    : 'Backend reachable; persistence status unknown.'
                 : 'Backend unavailable; local protection continues.'
           } ` +
           `${d.pending_events} events queued; report ${d.pending_report ? 'pending' : 'not pending'}. ` +

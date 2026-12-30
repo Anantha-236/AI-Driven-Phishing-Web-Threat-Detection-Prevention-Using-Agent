@@ -19,9 +19,14 @@ import type { AgentAction, AgentRiskState, EnforcementOutcome, RiskDecision } fr
 import { StageBOnnxAdapter } from '../core/stage-b-onnx-adapter';
 import { createStageBShadowController } from '../core/stage-b-shadow';
 import { createStageBShadowEvidenceLedger } from '../core/stage-b-shadow-evaluation';
+import { getApiBaseUrl } from '../core/backend-config';
 
-const EVENTS_ENDPOINT = 'http://127.0.0.1:8000/api/v1/events/batch';
-const ASSESSMENTS_ENDPOINT = 'http://127.0.0.1:8000/api/v1/assessments';
+class StorageDisabledError extends Error {
+  constructor() {
+    super('STORAGE_DISABLED');
+    this.name = 'StorageDisabledError';
+  }
+}
 const AGENT_RUNTIME_PREFIX = 'agent-runtime:';
 
 export interface AgentRuntimeSnapshot {
@@ -264,24 +269,26 @@ export function installTypedEvents() {
   }
 
   async function postEventBatch(payload: { events: SensitiveEvent[] }): Promise<void> {
-    const response = await fetch(EVENTS_ENDPOINT, {
+    const response = await fetch(`${await getApiBaseUrl()}/api/v1/events/batch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(3000),
     });
+    if (response.status === 503) throw new StorageDisabledError();
     if (!response.ok) throw new Error('Typed event storage unavailable');
     const receipt = await response.json();
     if (receipt.isStored !== true || receipt.accepted !== payload.events.length) throw new Error('Typed event acknowledgement mismatch');
   }
 
   async function postReport(report: EventSecurityReport): Promise<void> {
-    const response = await fetch(ASSESSMENTS_ENDPOINT, {
+    const response = await fetch(`${await getApiBaseUrl()}/api/v1/assessments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(report),
       signal: AbortSignal.timeout(3000),
     });
+    if (response.status === 503) throw new StorageDisabledError();
     if (!response.ok || (await response.json()).isStored !== true) throw new Error('Assessment storage unavailable');
   }
 
@@ -316,7 +323,11 @@ export function installTypedEvents() {
   const analysisScheduled = new Set<number>();
   const analysisActive = new Map<number, Promise<void>>();
   const analysisDirty = new Set<number>();
-  let health: { checked_at: number; connected: boolean } = { checked_at: 0, connected: false };
+  let health: {
+    checked_at: number;
+    connected: boolean;
+    persistence: 'unknown' | 'enabled' | 'disabled';
+  } = { checked_at: 0, connected: false, persistence: 'unknown' };
   let healthRequest: Promise<void> | null = null;
 
   async function checkHealth() {
@@ -324,9 +335,22 @@ export function installTypedEvents() {
     if (Date.now() - health.checked_at < 10000) return;
     healthRequest = (async () => {
       try {
-        const response = await fetch('http://127.0.0.1:8000/api/v1/health', { signal: AbortSignal.timeout(2000) });
-        health = { checked_at: Date.now(), connected: response.ok && (await response.json()).database === 'CONNECTED' };
-      } catch { health = { checked_at: Date.now(), connected: false }; }
+        const baseUrl = await getApiBaseUrl();
+        const healthResponse = await fetch(`${baseUrl}/api/v1/health`, { signal: AbortSignal.timeout(2000) });
+        const modelResponse = healthResponse.ok
+          ? await fetch(`${baseUrl}/api/v1/models/current`, { signal: AbortSignal.timeout(2000) })
+          : null;
+        const model = modelResponse?.ok ? await modelResponse.json() : null;
+        health = {
+          checked_at: Date.now(),
+          connected: healthResponse.ok,
+          persistence: model?.persistence === 'enabled'
+            ? 'enabled'
+            : model?.persistence === 'disabled'
+              ? 'disabled'
+              : 'unknown',
+        };
+      } catch { health = { checked_at: Date.now(), connected: false, persistence: 'unknown' }; }
     })().finally(() => { healthRequest = null; });
     return healthRequest;
   }
@@ -344,12 +368,126 @@ export function installTypedEvents() {
     });
   }
 
+  function drawShieldImageData(color: string, threatLevel: string): ImageData | null {
+    if (typeof OffscreenCanvas === 'undefined') return null;
+    try {
+      const canvas = new OffscreenCanvas(32, 32);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+
+      ctx.clearRect(0, 0, 32, 32);
+
+      // Draw shield shape
+      ctx.beginPath();
+      ctx.moveTo(16, 2);
+      ctx.lineTo(29, 6);
+      ctx.lineTo(29, 17);
+      ctx.bezierCurveTo(29, 25, 23, 29, 16, 31);
+      ctx.bezierCurveTo(9, 29, 3, 25, 3, 17);
+      ctx.lineTo(3, 6);
+      ctx.closePath();
+
+      ctx.fillStyle = color;
+      ctx.fill();
+
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (threatLevel === 'benign') {
+        ctx.beginPath();
+        ctx.moveTo(10, 16);
+        ctx.lineTo(14, 21);
+        ctx.lineTo(22, 11);
+        ctx.stroke();
+      } else if (threatLevel === 'suspicious') {
+        ctx.beginPath();
+        ctx.moveTo(16, 9);
+        ctx.lineTo(16, 18);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(16, 23, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (threatLevel === 'malicious') {
+        ctx.beginPath();
+        ctx.moveTo(11, 11);
+        ctx.lineTo(21, 21);
+        ctx.moveTo(21, 11);
+        ctx.lineTo(11, 21);
+        ctx.stroke();
+      }
+
+      return ctx.getImageData(0, 0, 32, 32);
+    } catch {
+      return null;
+    }
+  }
+
+  async function updateActionIndicator(tabId: number, threatLevel: string, origin?: string | null) {
+    if (!chrome.action) return;
+
+    const linkScan = await readLinkScanReport(tabId).catch(() => null);
+    const hasKnownMaliciousLink = linkScan?.findings.some(
+      finding => finding.reputation === 'KNOWN_MALICIOUS',
+    ) ?? false;
+    const hasLinkFindings = linkScan?.findings.some(
+      finding => finding.reasons?.some(reason => reason !== 'SAME_HOST_REDIRECT'),
+    ) ?? false;
+    const effectiveThreatLevel = hasKnownMaliciousLink ? 'malicious' : threatLevel;
+    let badgeText = '';
+    let badgeColor = '#6B7280';
+    let title = 'WebThreat Shield: Monitoring page security';
+
+    if (effectiveThreatLevel === 'benign') {
+      badgeText = 'SAFE';
+      badgeColor = '#10B981'; // Green
+      title = `WebThreat Shield: Safe (${origin || 'Current website'}) - No threats detected`;
+    } else if (effectiveThreatLevel === 'suspicious') {
+      badgeText = 'WARN';
+      badgeColor = '#F59E0B'; // Amber
+      title = `WebThreat Shield: Caution (${origin || 'Current website'}) - Suspicious activity detected`;
+    } else if (effectiveThreatLevel === 'malicious') {
+      badgeText = 'RISK';
+      badgeColor = '#EF4444'; // Red
+      title = hasKnownMaliciousLink
+        ? 'WebThreat Shield: A known malicious link was found on this page'
+        : `WebThreat Shield: Threat Blocked (${origin || 'Current website'}) - Phishing attempt prevented`;
+    }
+
+    if (hasLinkFindings && !hasKnownMaliciousLink && effectiveThreatLevel !== 'malicious') {
+      badgeText = 'LINK';
+      badgeColor = '#F59E0B';
+      title = 'WebThreat Shield: Review page link scan findings';
+    }
+
+    try {
+      void chrome.action.setBadgeText({ tabId, text: badgeText });
+      void chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColor });
+      void chrome.action.setTitle({ tabId, title });
+
+      const imgData = drawShieldImageData(badgeColor, effectiveThreatLevel);
+      if (imgData) {
+        void chrome.action.setIcon({ tabId, imageData: { 32: imgData } }).catch(() => {});
+      }
+    } catch {
+      // Graceful fallback for discarded tabs
+    }
+  }
+
   function saveReport(report: EventSecurityReport, pending = false) {
     return reportSerial(async () => {
       const key = `security-report:${report.tab_id}`;
       const prior = (await chrome.storage.session.get(key))[key];
       if (prior?.session_id === report.session_id && prior.event_seq > report.event_seq) return false;
       await chrome.storage.session.set({ [key]: report, ...(pending ? { [`assessment-pending:${report.tab_id}`]: report } : {}) });
+      updateActionIndicator(report.tab_id, report.threatLevel, report.page_origin);
       return true;
     });
   }
@@ -372,6 +510,7 @@ export function installTypedEvents() {
   function replayDurableDelivery(): Promise<void> {
     if (durableReplayActive) return durableReplayActive;
     durableReplayActive = (async () => {
+      if (health.persistence === 'disabled') return;
       const records = await durable.listReady();
       for (const record of records) {
         try {
@@ -391,7 +530,10 @@ export function installTypedEvents() {
             await postReport(record.payload);
           }
           await durable.ack(record.idempotencyKey);
-        } catch {
+        } catch (error) {
+          if (error instanceof StorageDisabledError) {
+            health = { checked_at: Date.now(), connected: true, persistence: 'disabled' };
+          }
           // Keep this and later records for the next retry. Preserve ordering.
           break;
         }
@@ -485,6 +627,17 @@ export function installTypedEvents() {
     void recorder.flush(tab).then(() => chrome.storage.session.remove(`tsfeg:${tab}`)).catch(() => {});
   });
 
+  chrome.tabs.onActivated.addListener(activeInfo => {
+    void chrome.storage.session.get(`security-report:${activeInfo.tabId}`).then(res => {
+      const report = res[`security-report:${activeInfo.tabId}`] as EventSecurityReport | undefined;
+      if (report) {
+        updateActionIndicator(activeInfo.tabId, report.threatLevel, report.page_origin);
+      } else {
+        updateActionIndicator(activeInfo.tabId, 'insufficient_evidence');
+      }
+    }).catch(() => {});
+  });
+
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message?.type === 'GET_SECURITY_REPORT' || message?.type === 'RETRY_DELIVERY') {
       if (!sender.url?.startsWith(chrome.runtime.getURL(''))) { respond({ ok: false }); return false; }
@@ -509,14 +662,16 @@ export function installTypedEvents() {
         const pendingReport = (await chrome.storage.session.get(`assessment-pending:${tab}`))[`assessment-pending:${tab}`];
         const durableStats = await durable.stats().catch(() => ({ count: 0, bytes: 0, dropped: 0, corrupt: 0 }));
         const frame = await chrome.webNavigation.getFrame({ tabId: tab, frameId: 0 }).catch(() => null);
+        const linkScan = await readLinkScanReport(tab);
         const agentRuntime = await readAgentRuntime(tab);
         const stageBShadow = await stageBShadowController.read(tab);
         const stageBShadowEvaluation = await stageBShadowEvidence.readEvaluation();
         respond({ ok: true, report: frame && report?.document_id === frame.documentId ? report : null,
+          link_scan: linkScan,
           agent_runtime: frame && agentRuntime?.document_id === frame.documentId ? agentRuntime : null,
           stage_b_shadow: frame && stageBShadow?.document_id === frame.documentId ? stageBShadow : null,
           stage_b_shadow_evaluation: stageBShadowEvaluation,
-          delivery: { backend_connected: health.connected, checked_at: health.checked_at,
+          delivery: { backend_connected: health.connected, persistence: health.persistence, checked_at: health.checked_at,
             pending_events: state.pending.length, pending_report: !!pendingReport,
             dropped_events: state.dropped + state.content_dropped, content_delivery_errors: state.content_delivery_errors,
             last_acknowledged_event: state.last_ack_seq ?? 0,
@@ -627,5 +782,3 @@ export function installTypedEvents() {
 
   return recorder;
 }
-        const linkScan = await readLinkScanReport(tab);
-          link_scan: linkScan,
