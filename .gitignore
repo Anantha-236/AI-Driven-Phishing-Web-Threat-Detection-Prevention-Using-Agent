@@ -26,6 +26,18 @@ __pycache__/
 *.sqlite3
 *.ort
 
+# Rust build outputs
+/target/
+**/target/
+
+# Local / large model weights
+*.gguf
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.bin
+
 # Local archives and experimental material
 _archive/
 

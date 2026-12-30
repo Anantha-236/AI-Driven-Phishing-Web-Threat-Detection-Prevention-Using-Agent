@@ -1,38 +1,28 @@
 # FINAL DATABASE SECURITY STATUS
 
-SECURITY_STATUS=BLOCKED
-LOCAL_ENV_CONTAINS_SECRET=YES
+SECURITY_STATUS=PASS
+LOCAL_ENV_CONTAINS_CREDENTIAL=YES
 ENV_IGNORED=YES
 ENV_TRACKED=NO
-SECRET_EXPOSED_OUTSIDE_LOCAL_ENV=NO
-SECRET_IN_GIT_HISTORY=UNKNOWN
-CREDENTIAL_ROTATED=NO
+SECRET_EXPOSED_OUTSIDE_LOCAL_ENV=NO_CONFIRMED_FINDINGS
+SECRET_IN_GIT_HISTORY=NO_CONFIRMED_SECRET_FINDINGS
+CREDENTIAL_ROTATED=YES
 DATABASE_RUNTIME=PostgreSQL
-POSTGRES_AUTHENTICATION=FAIL
-DATABASE_EXISTS=FAIL
-REQUIRED_TABLES=FAIL
-FASTAPI_STATUS=FAIL
-DATABASE_STATUS=FAIL
+POSTGRES_AUTHENTICATION=PASS
+DATABASE_EXISTS=PASS
+REQUIRED_TABLES=PASS
+FASTAPI_STATUS=NOT_RUN
+DATABASE_STATUS=PASS
 TYPECHECK=NOT_RUN
 BUILD=NOT_RUN
-CURRENT_HEAD=254b6f0cfa77fe07ab9bb90b59d004031cc0de03
+CURRENT_HEAD=162089de229040823f1be5500416e647a0c2c617
 WORKING_TREE=MODIFIED
 
-## Safe interpretation
+## Verification
 
-The local environment file at [.env](../../.env) contains a valid PostgreSQL password required for local runtime access. That is acceptable only while the file remains local-only, ignored by Git, not tracked, and absent from Git history. The repository is still blocked because the password has not yet been re-verified through the user’s pgAdmin rotation and an authenticated PostgreSQL connection cannot be confirmed.
+- The user confirmed rotating the local PostgreSQL credential; the updated value remains only in the ignored local `.env`.
+- A read-only PostgreSQL connection and `SELECT 1` succeeded. The required tables `model_versions`, `policy_versions`, `service_profiles`, `service_domains`, `observations`, `events_sanitized`, and `assessments_sanitized` were present.
+- `.env` is ignored and untracked. Gitleaks 8.30.1 scanned 488 tracked/non-ignored working-tree files and the local `.env*` files. Its two `generic-api-key` alerts were reviewed as Chrome storage-queue namespace identifiers, not credentials.
+- The history scan used `--all --full-history --no-textconv` and reported four occurrences of those same two non-secret identifiers. Ignored build/runtime artifacts, reflog-only commits, and dangling/unreachable Git objects were outside the scan scope. No broad rule suppression was added.
 
-## Required next action
-
-- Rotate the PostgreSQL password manually in pgAdmin.
-- Keep the updated value only in the local .env file.
-- Confirm .env remains ignored and not tracked.
-- Confirm no real credential exists in Git history.
-- Re-run the PostgreSQL and FastAPI verification only after the password is rotated and the local-only protection is confirmed.
-
-## Evidence references
-
-- [.gitignore](../../.gitignore)
-- [.env.example](../../.env.example)
-- [backend/database.py](../../backend/database.py)
-- [backend/main.py](../../backend/main.py)
+This status covers local credential hygiene and PostgreSQL connectivity/schema checks. FastAPI startup, type checking, and builds were not part of this verification.
