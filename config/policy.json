@@ -1,0 +1,43 @@
+{
+  "policy_id": "evidence-policy-1",
+  "ml_escalation_threshold": 0.8,
+  "near_interaction_window_ms": 2500,
+  "services": [
+    {
+      "service_id": "google",
+      "service_name": "Google Account Services",
+      "category": "identity_provider",
+      "login_origins": ["https://accounts.google.com"],
+      "parent_domains": ["google.com"],
+      "brand_token": "google",
+      "declared_behavior": {
+        "declared_auth": ["password", "otp"],
+        "primary_domain": "google.com"
+      }
+    },
+    {
+      "service_id": "paypal",
+      "service_name": "PayPal",
+      "category": "payment_provider",
+      "login_origins": ["https://www.paypal.com"],
+      "parent_domains": ["paypal.com"],
+      "brand_token": "paypal",
+      "declared_behavior": {
+        "declared_auth": ["password", "otp"],
+        "primary_domain": "paypal.com"
+      }
+    },
+    {
+      "service_id": "microsoft",
+      "service_name": "Microsoft Account Services",
+      "category": "identity_provider",
+      "login_origins": ["https://login.microsoftonline.com"],
+      "parent_domains": ["microsoft.com", "microsoftonline.com"],
+      "brand_token": "microsoft",
+      "declared_behavior": {
+        "declared_auth": ["password", "otp"],
+        "primary_domain": "microsoftonline.com"
+      }
+    }
+  ]
+}

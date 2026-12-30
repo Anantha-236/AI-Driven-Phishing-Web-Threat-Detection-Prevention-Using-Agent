@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/threat-core", "crates/control-plane"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+strip = true
+codegen-units = 1
+trim-paths = "object"
