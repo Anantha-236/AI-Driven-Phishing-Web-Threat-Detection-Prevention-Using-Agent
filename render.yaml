@@ -1,21 +1,17 @@
 services:
   - type: web
     name: capstone-backend
-    runtime: python
+    runtime: rust
     plan: free
-    buildCommand: pip install -r backend/requirements.txt
-    startCommand: python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: cargo build --release --locked -p control-plane
+    startCommand: ./target/release/control-plane
     healthCheckPath: /api/v1/health
     envVars:
-      - key: PYTHON_VERSION
-        value: 3.11.9
-      - key: DB_HOST
-        sync: false
-      - key: DB_PORT
-        sync: false
-      - key: DB_NAME
-        sync: false
-      - key: DB_USER
-        sync: false
-      - key: DB_PASSWORD
+      - key: BIND_HOST
+        value: 0.0.0.0
+      - key: DB_ENABLED
+        value: false
+      - key: ADMIN_ENABLED
+        value: false
+      - key: ALLOWED_ORIGINS
         sync: false

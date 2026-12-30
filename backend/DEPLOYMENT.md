@@ -1,22 +1,16 @@
 # Render deployment
 
-Use the repository's `render.yaml` as a Render Blueprint. It configures a native
-Python web service from the repository root, installs the backend dependencies,
-starts the FastAPI application as the `backend` package, and checks
+Use the repository's `render.yaml` as a Render Blueprint. It configures the
+Rust `control-plane` workspace binary from the repository root, builds it with
+the pinned toolchain, starts `./target/release/control-plane`, and checks
 `/api/v1/health`.
 
-The start command must import `backend.main:app`, not `main:app`. Keeping the
-repository root as Render's working directory preserves the application's
-absolute `backend.*` imports and the same import behavior used by local tests.
+Configure `ALLOWED_ORIGINS` explicitly in Render for the browser origins that
+are permitted to call the public API. Do not enable broad wildcard CORS for a
+browser extension. `DB_ENABLED` must remain `false`: the Rust baseline has
+stateless assessment and 503 storage routes, but no implemented persistent
+Postgres store.
 
-Set the prompted PostgreSQL connection values (`DB_HOST`, `DB_PORT`, `DB_NAME`,
-`DB_USER`, and `DB_PASSWORD`) when creating the Blueprint. Keep credentials in
-Render's environment settings, not in the repository.
-
-Render's current Python-version selection reads the repository-root
-`.python-version` file (or the `PYTHON_VERSION` service environment variable).
-`runtime.txt` is also included for compatibility with tools that recognize that
-filename; it is not the Render version selector.
-
-The backend uses PostgreSQL through the `DB_*` settings above; it does not use a
-local SQLite database file for runtime persistence.
+`ADMIN_ENABLED` remains `false` unless the operator separately configures all
+required loopback/origin and JWT settings. Cloudflare Access JWT validation is
+not implemented.
