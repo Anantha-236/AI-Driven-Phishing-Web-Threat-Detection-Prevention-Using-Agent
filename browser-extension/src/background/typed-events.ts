@@ -20,6 +20,11 @@ import { StageBOnnxAdapter } from '../core/stage-b-onnx-adapter';
 import { createStageBShadowController } from '../core/stage-b-shadow';
 import { createStageBShadowEvidenceLedger } from '../core/stage-b-shadow-evaluation';
 import { getApiBaseUrl } from '../core/backend-config';
+import {
+  createPublicDomainIntelligence,
+  normalizePublicDomainHostname,
+} from '../core/public-domain-intelligence';
+import type { PublicDomainIntelligence } from '../core/public-domain-intelligence';
 
 class StorageDisabledError extends Error {
   constructor() {
@@ -28,6 +33,10 @@ class StorageDisabledError extends Error {
   }
 }
 const AGENT_RUNTIME_PREFIX = 'agent-runtime:';
+const PUBLIC_DOMAIN_LOOKUPS_KEY = 'public-domain-lookups-enabled';
+const PUBLIC_DOMAIN_INTELLIGENCE_PREFIX = 'public-domain-intelligence:';
+const PUBLIC_DOMAIN_INTELLIGENCE_TTL_MS = 60 * 60 * 1000;
+const MAX_PUBLIC_DOMAIN_LOOKUPS = 12;
 
 export interface AgentRuntimeSnapshot {
   schema_version: 'agent-runtime-1';
@@ -102,6 +111,7 @@ function classifyContentBatchStorageError(error: unknown): string {
 
 export function installTypedEvents() {
   let model: EventModelArtifact | null = null;
+  const publicDomainIntelligence = createPublicDomainIntelligence();
   const stageBShadowController = createStageBShadowController(
     new StageBOnnxAdapter(),
     chrome.storage.session,
@@ -639,6 +649,140 @@ export function installTypedEvents() {
   });
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (
+      message?.type === 'LIST_INVESTIGATION_TABS' ||
+      message?.type === 'GET_TAB_INVESTIGATION' ||
+      message?.type === 'ENRICH_PUBLIC_DOMAINS'
+    ) {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+        respond({ ok: false, error: 'Extension page required' });
+        return false;
+      }
+
+      void (async () => {
+        if (message.type === 'ENRICH_PUBLIC_DOMAINS') {
+          const setting = (await chrome.storage.local.get(PUBLIC_DOMAIN_LOOKUPS_KEY))[PUBLIC_DOMAIN_LOOKUPS_KEY];
+          if (setting !== true) {
+            respond({ ok: false, error: 'Public domain lookups are not enabled' });
+            return;
+          }
+
+          const suppliedHosts: unknown[] = Array.isArray(message.hostnames) ? message.hostnames as unknown[] : [];
+          const inputHosts = suppliedHosts.slice(0, 200);
+          const normalizedHosts = inputHosts.map((host: unknown) => normalizePublicDomainHostname(host));
+          const hostnames: string[] = [];
+          for (const host of normalizedHosts) {
+            if (host !== null && !hostnames.includes(host)) hostnames.push(host);
+          }
+          const requested = hostnames.slice(0, MAX_PUBLIC_DOMAIN_LOOKUPS);
+          const keys = requested.map(host => `${PUBLIC_DOMAIN_INTELLIGENCE_PREFIX}${host}`);
+          const cached = await chrome.storage.session.get(keys);
+          const now = Date.now();
+          const results: PublicDomainIntelligence[] = [];
+          const missing: string[] = [];
+          for (const host of requested) {
+            const value = cached[`${PUBLIC_DOMAIN_INTELLIGENCE_PREFIX}${host}`] as PublicDomainIntelligence | undefined;
+            if (value && now - value.checked_at < PUBLIC_DOMAIN_INTELLIGENCE_TTL_MS) results.push(value);
+            else missing.push(host);
+          }
+
+          const fresh = await Promise.all(missing.map(host => publicDomainIntelligence.lookup(host)));
+          if (fresh.length) {
+            await chrome.storage.session.set(Object.fromEntries(fresh.map(result => [
+              `${PUBLIC_DOMAIN_INTELLIGENCE_PREFIX}${result.hostname}`,
+              result,
+            ])));
+          }
+          results.push(...fresh);
+          results.sort((left, right) => requested.indexOf(left.hostname) - requested.indexOf(right.hostname));
+          respond({
+            ok: true,
+            results,
+            omitted_count: normalizedHosts.filter(host => host === null).length +
+              Math.max(0, hostnames.length - requested.length) +
+              Math.max(0, suppliedHosts.length - inputHosts.length),
+          });
+          return;
+        }
+
+        if (message.type === 'LIST_INVESTIGATION_TABS') {
+          const tabs = await chrome.tabs.query({});
+          const results = tabs.flatMap(tab => {
+            if (tab.id === undefined || !tab.url) return [];
+            const origin = safeOrigin(tab.url);
+            if (!origin) return [];
+            return [{
+              tab_id: tab.id,
+              origin,
+              active: tab.active === true,
+              status: tab.status ?? 'unknown',
+              window_id: tab.windowId,
+            }];
+          }).sort((left, right) => Number(right.active) - Number(left.active) || left.tab_id - right.tab_id);
+          respond({ ok: true, tabs: results });
+          return;
+        }
+
+        const tabId = message.tabId;
+        if (!Number.isInteger(tabId) || tabId < 0) {
+          respond({ ok: false, error: 'Invalid tab identifier' });
+          return;
+        }
+
+        const tab = await chrome.tabs.get(tabId);
+        const origin = safeOrigin(tab.url);
+        if (!origin) {
+          respond({ ok: true, tab: { tab_id: tabId, origin: null }, report: null, agent_runtime: null, link_scan: null, events: [] });
+          return;
+        }
+
+        const frame = await chrome.webNavigation.getFrame({ tabId, frameId: 0 }).catch(() => null);
+        const [storedReport, eventState, linkScan, agentRuntime] = await Promise.all([
+          chrome.storage.session.get(`security-report:${tabId}`),
+          recorder.snapshot(tabId),
+          readLinkScanReport(tabId),
+          readAgentRuntime(tabId),
+        ]);
+        const report = storedReport[`security-report:${tabId}`] as EventSecurityReport | undefined;
+        const currentReport = frame && report?.document_id === frame.documentId ? report : null;
+        const currentRuntime = frame && agentRuntime?.document_id === frame.documentId ? agentRuntime : null;
+        const currentEvents = eventState.events
+          .filter(event => !frame?.documentId || event.document_id === frame.documentId || event.document_id === null)
+          .slice(-500)
+          .map(event => ({
+            event_seq: event.event_seq,
+            event_type: event.event_type,
+            timestamp_ms: event.timestamp_ms,
+            frame_id: event.frame_id,
+            request_type: event.request_type,
+            frame_origin: event.frame_origin,
+            target_origin: event.target_origin,
+            destination_origin: event.destination_origin,
+            initiator_origin: event.initiator_origin,
+            sensitive_type: event.sensitive_type,
+            interaction_type: event.interaction_type,
+          }));
+
+        respond({
+          ok: true,
+          tab: { tab_id: tabId, origin, active: tab.active === true, status: tab.status ?? 'unknown' },
+          report: currentReport,
+          agent_runtime: currentRuntime,
+          link_scan: linkScan,
+          events: currentEvents,
+          coverage: {
+            incomplete: eventState.dropped > 0 || eventState.content_dropped > 0,
+            dropped_events: eventState.dropped + eventState.content_dropped,
+            events_returned: currentEvents.length,
+          },
+        });
+      })().catch(error => {
+        console.warn('[CAPSTONE-1] Tab investigation read failed:', error);
+        respond({ ok: false, error: 'Could not read the selected tab investigation' });
+      });
+      return true;
+    }
+
     if (message?.type === 'GET_SECURITY_REPORT' || message?.type === 'RETRY_DELIVERY') {
       if (!sender.url?.startsWith(chrome.runtime.getURL(''))) { respond({ ok: false }); return false; }
       void chrome.tabs.query({ active: true, currentWindow: true }).then(async tabs => {

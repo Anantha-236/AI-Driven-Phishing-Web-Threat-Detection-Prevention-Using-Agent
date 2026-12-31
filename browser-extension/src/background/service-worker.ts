@@ -157,9 +157,15 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status === "complete" && tab.url) {
+  if ((changeInfo.status === "complete" || changeInfo.url) && tab.url) {
     requestCollectionForTab(tabId);
   }
+});
+
+void chrome.tabs.query({}).then(tabs => {
+  for (const tab of tabs) requestCollectionForTab(tab.id);
+}).catch(error => {
+  console.warn('[CAPSTONE-1] Existing tabs could not be queued for initial collection:', error);
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

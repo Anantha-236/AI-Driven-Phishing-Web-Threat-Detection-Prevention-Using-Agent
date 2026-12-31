@@ -15,7 +15,8 @@
     "validate": "powershell -ExecutionPolicy Bypass -File scripts/validate-project.ps1"
   },
   "dependencies": {
-    "onnxruntime-web": "^1.21.0"
+    "onnxruntime-web": "^1.21.0",
+    "tldts": "^7.6.10"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.1",

@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Live Investigation · Threat Detector</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, "Segoe UI", Arial, sans-serif;
+      background: #08090b;
+      color: #f4f4f5;
+      font-synthesis: none;
+      --muted: #a1a1aa;
+      --line: #27272a;
+      --red: #fb626b;
+      --amber: #ff9f43;
+      --green: #22c55e;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-width: 320px;
+      background: #08090b;
+      padding: 18px;
+    }
+
+    .page {
+      width: min(100%, 980px);
+      margin: 0 auto;
+      border: 1px solid #8b353b;
+      border-radius: 16px;
+      overflow: hidden;
+      background: #0c0d0f;
+      box-shadow: 0 24px 80px #0009;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 22px 26px;
+      border-bottom: 1px solid var(--line);
+      background: linear-gradient(110deg, #190d10, #0c0d0f 55%);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .shield {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      border: 1px solid #82343b;
+      border-radius: 12px;
+      color: var(--red);
+      background: #361519;
+      font-size: 22px;
+    }
+
+    .eyebrow {
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 3px 0 0;
+      font-size: 21px;
+      line-height: 1.2;
+    }
+
+    .sample-badge {
+      flex: 0 0 auto;
+      padding: 7px 10px;
+      border: 1px solid #725126;
+      border-radius: 999px;
+      color: #ffd08b;
+      background: #2b2113;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .04em;
+    }
+
+    main { padding: 24px 26px 18px; }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .hero h2 {
+      margin: 0;
+      color: var(--red);
+      font-size: clamp(22px, 4vw, 30px);
+    }
+
+    .hero p {
+      margin: 8px 0 14px;
+      color: #e4e4e7;
+      font-size: 15px;
+    }
+
+    code {
+      display: inline-block;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      padding: 6px 9px;
+      border: 1px solid #323238;
+      border-radius: 7px;
+      background: #18181b;
+      color: #fca5a5;
+      font: 12px ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+
+    .risk-tag {
+      padding: 8px 12px;
+      border: 1px solid #82343b;
+      border-radius: 9px;
+      color: #ff8f96;
+      background: #2b1215;
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin: 24px 0;
+    }
+
+    .metric {
+      min-height: 96px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: #111215;
+    }
+
+    .metric-value {
+      display: block;
+      margin-bottom: 8px;
+      color: var(--red);
+      font-size: 25px;
+      font-weight: 750;
+    }
+
+    .metric:nth-child(2) .metric-value { color: var(--amber); }
+    .metric:nth-child(3) .metric-value { color: #facc15; }
+    .metric:nth-child(4) .metric-value { color: #fb7185; }
+    .metric-label { color: #d4d4d8; font-size: 12px; }
+    .metric-note { margin-top: 5px; color: var(--muted); font-size: 10px; }
+
+    .section {
+      margin-top: 20px;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+    }
+
+    .section-heading {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    h3 { margin: 0; font-size: 16px; }
+    .section-heading span { color: var(--muted); font-size: 11px; }
+
+    .finding-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 22px;
+      padding-left: 20px;
+      color: #e4e4e7;
+    }
+
+    .finding-list li { padding-left: 2px; }
+    .finding-list li::marker { color: var(--red); }
+
+    .action-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 16px;
+      align-items: center;
+    }
+
+    .actions {
+      display: grid;
+      gap: 9px;
+    }
+
+    .action-row {
+      display: grid;
+      grid-template-columns: 24px minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #111215;
+    }
+
+    .action-icon { color: var(--green); font-size: 17px; }
+    .action-title { font-size: 13px; font-weight: 700; }
+    .action-detail { margin-top: 3px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+    button, .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 40px;
+      padding: 9px 14px;
+      border: 1px solid #3f3f46;
+      border-radius: 999px;
+      background: transparent;
+      color: #e4e4e7;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    button:hover, .button:hover { border-color: #71717a; background: #18181b; }
+    .button-primary { border-color: #15803d; background: #087b37; color: white; }
+    .button-primary:hover { background: #0a9142; }
+    .button-disabled { color: #71717a; cursor: not-allowed; }
+
+    .domain-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .domain-card {
+      display: grid;
+      grid-template-columns: 38px minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: #111215;
+    }
+
+    .sequence {
+      width: 30px;
+      height: 30px;
+      display: grid;
+      place-items: center;
+      border: 1px solid #3f3f46;
+      border-radius: 50%;
+      color: #e4e4e7;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .domain-role { color: var(--muted); font-size: 10px; text-transform: uppercase; }
+    .domain-host { display: block; margin: 4px 0; color: #f4f4f5; }
+    .domain-note { color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .domain-status { color: #fda4af; font-size: 10px; font-weight: 700; text-align: right; }
+    .transition-label { margin: -4px 0 -4px 52px; color: #a1a1aa; font-size: 11px; }
+    .transition-label strong { color: #fbbf24; }
+
+    .endpoint-card { border-color: #74451f; background: #19130d; }
+    .endpoint-card .sequence { border-color: #74451f; color: #ffc078; }
+    .endpoint-card .domain-status { color: #ffc078; }
+
+    .details-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .detail-card {
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #111215;
+    }
+
+    .detail-card h4 { margin: 0 0 10px; font-size: 13px; }
+    .detail-card p { margin: 6px 0; color: #d4d4d8; font-size: 12px; line-height: 1.55; }
+    .state-fail { color: #fb7185; font-weight: 700; }
+    .state-unknown { color: #fbbf24; font-weight: 700; }
+
+    .timeline {
+      display: grid;
+      gap: 0;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .timeline li {
+      position: relative;
+      display: grid;
+      grid-template-columns: 110px minmax(0, 1fr);
+      gap: 12px;
+      padding: 0 0 15px 20px;
+      border-left: 1px solid #3f3f46;
+      color: #e4e4e7;
+      font-size: 12px;
+    }
+
+    .timeline li::before {
+      position: absolute;
+      left: -5px;
+      top: 3px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #a1a1aa;
+      content: "";
+    }
+
+    .timeline .time { color: var(--muted); }
+    .timeline .not-enforced { color: #fbbf24; font-weight: 700; }
+
+    .export-row {
+      display: flex;
+      justify-content: flex-end;
+      gap: 9px;
+      margin-top: 20px;
+    }
+
+    .notice {
+      margin: 16px 0 0;
+      padding: 11px 13px;
+      border: 1px solid #5b4627;
+      border-radius: 9px;
+      background: #1d170e;
+      color: #f4d6a1;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+
+    .tab-picker {
+      display: grid;
+      grid-template-columns: auto minmax(160px, 1fr) auto auto;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 26px;
+      border-bottom: 1px solid var(--line);
+      background: #101114;
+    }
+
+    .tab-picker label,
+    .updated-at {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    select {
+      min-width: 0;
+      min-height: 38px;
+      padding: 8px 10px;
+      border: 1px solid #3f3f46;
+      border-radius: 8px;
+      background: #18181b;
+      color: #f4f4f5;
+      font: inherit;
+      font-size: 12px;
+    }
+
+    .view-tabs {
+      display: flex;
+      gap: 4px;
+      overflow-x: auto;
+      padding: 10px 26px 0;
+      border-bottom: 1px solid var(--line);
+      background: #101114;
+    }
+
+    .view-tab {
+      min-height: 38px;
+      padding: 8px 12px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .view-tab[aria-selected="true"] {
+      border-bottom-color: var(--red);
+      color: #fff;
+    }
+
+    .view-panel[hidden] { display: none; }
+
+    .live-badge {
+      border-color: #166534;
+      background: #0e2115;
+      color: #86efac;
+    }
+
+    .live-badge[data-state="unavailable"] {
+      border-color: #725126;
+      background: #2b2113;
+      color: #ffd08b;
+    }
+
+    .data-row {
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #111215;
+      color: #e4e4e7;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .data-list { display: grid; gap: 8px; }
+    .empty-state { color: var(--muted); font-size: 12px; }
+    .metric-value.neutral { color: #d4d4d8; }
+    .metric-value.warning { color: var(--amber); }
+    .action-buttons { display: flex; flex-direction: column; gap: 8px; }
+    button:disabled { opacity: .55; cursor: wait; }
+
+    .lookup-consent {
+      margin: 18px 0;
+      padding: 14px;
+      border: 1px solid #725126;
+      border-radius: 9px;
+      background: #1d170e;
+      color: #f4d6a1;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .lookup-consent label {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: #fff;
+      font-weight: 700;
+    }
+
+    .lookup-consent input { accent-color: var(--red); }
+
+    footer {
+      padding: 14px 20px 17px;
+      border-top: 1px solid var(--line);
+      color: #a1a1aa;
+      font-size: 10px;
+      text-align: center;
+    }
+
+    @media (max-width: 680px) {
+      body { padding: 0; }
+      .page { border-radius: 0; }
+      header, main { padding-left: 16px; padding-right: 16px; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .finding-list, .details-grid { grid-template-columns: 1fr; }
+      .action-layout { grid-template-columns: 1fr; }
+      .action-buttons { display: flex; gap: 8px; }
+      .action-buttons > * { flex: 1; }
+      .domain-card { grid-template-columns: 32px minmax(0, 1fr); }
+      .domain-status { grid-column: 2; text-align: left; }
+      .timeline li { grid-template-columns: 1fr; gap: 3px; }
+      .tab-picker { grid-template-columns: 1fr auto; padding: 12px 16px; }
+      .tab-picker label { grid-column: 1 / -1; }
+      .updated-at { grid-column: 1 / -1; }
+      .view-tabs { padding-left: 16px; padding-right: 16px; }
+      .sample-badge { max-width: 140px; text-align: center; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <div class="brand">
+        <div class="shield" aria-hidden="true">⛨</div>
+        <div>
+          <div class="eyebrow">Threat Detector · Browser Protection</div>
+          <h1>Live investigation</h1>
+        </div>
+      </div>
+      <span class="sample-badge live-badge" id="live-badge">LIVE BROWSER DATA</span>
+    </header>
+
+    <div class="tab-picker">
+      <label for="browser-tab">Browser tab</label>
+      <select id="browser-tab" aria-label="Select browser tab">
+        <option value="">Loading open tabs…</option>
+      </select>
+      <button type="button" id="rescan-tab">Rescan tab</button>
+      <span class="updated-at" id="updated-at">Waiting for browser data</span>
+    </div>
+
+    <nav class="view-tabs" role="tablist" aria-label="Investigation sections">
+      <button class="view-tab" role="tab" aria-selected="true" data-view="overview">Overview</button>
+      <button class="view-tab" role="tab" aria-selected="false" data-view="domains">Domains</button>
+      <button class="view-tab" role="tab" aria-selected="false" data-view="redirects">Redirects</button>
+      <button class="view-tab" role="tab" aria-selected="false" data-view="evidence">Evidence</button>
+      <button class="view-tab" role="tab" aria-selected="false" data-view="protection">Protection</button>
+      <button class="view-tab" role="tab" aria-selected="false" data-view="timeline">Timeline</button>
+    </nav>
+
+    <main>
+      <section class="view-panel" data-panel="overview" role="tabpanel">
+        <section class="hero" aria-labelledby="status-title">
+          <div>
+            <h2 id="status-title">Waiting for selected tab data</h2>
+            <p id="status-summary">Select an open web tab to view the sanitized browser observations.</p>
+            <code id="current-origin">No web tab selected</code>
+          </div>
+          <span class="risk-tag" id="protection-tag">NO ENFORCEMENT RECORDED</span>
+        </section>
+        <section class="metrics" aria-label="Live tab summary">
+          <article class="metric"><strong class="metric-value neutral" id="metric-hosts">—</strong><div class="metric-label">Hosts observed</div><div class="metric-note">From this tab’s browser evidence</div></article>
+          <article class="metric"><strong class="metric-value neutral" id="metric-redirects">—</strong><div class="metric-label">HTTP redirects observed</div><div class="metric-note">Only recorded browser redirect events</div></article>
+          <article class="metric"><strong class="metric-value neutral" id="metric-link-findings">—</strong><div class="metric-label">Link review findings</div><div class="metric-note">Current DOM scan and local feed result</div></article>
+          <article class="metric"><strong class="metric-value neutral" id="metric-forms">—</strong><div class="metric-label">Sensitive form destinations</div><div class="metric-note">Structural metadata; no field values</div></article>
+        </section>
+        <section class="section">
+          <div class="section-heading"><h3>What we detected</h3><span id="finding-count">Live evidence only</span></div>
+          <div class="data-list" id="finding-list"><p class="empty-state">Waiting for evidence from the selected tab.</p></div>
+        </section>
+        <section class="section">
+          <div class="section-heading"><h3>Data not available from this browser capture</h3><span>Shown as unknown, not inferred</span></div>
+          <div class="details-grid">
+            <article class="detail-card"><h4>Email identity and SPF/DKIM/DMARC</h4><p id="email-availability">Email sender identity and RFC 5322 authentication results are not available from a normal webpage.</p></article>
+            <article class="detail-card"><h4>Registration, DNS, and TLS intelligence</h4><p id="lookup-availability">Passive public DNS and registration lookups are off. TLS certificate details are not exposed by the browser extension API.</p></article>
+          </div>
+        </section>
+      </section>
+
+      <section class="view-panel" data-panel="domains" role="tabpanel" hidden>
+        <section class="lookup-consent" aria-labelledby="lookup-consent-title">
+          <label for="public-lookups-enabled"><input type="checkbox" id="public-lookups-enabled"><span id="lookup-consent-title">Enable passive public domain lookups</span></label>
+          <p>Off by default. If enabled, hostnames observed on the selected tab are sent to Google Public DNS and the authoritative RDAP registry for passive DNS and registration data. URL paths, queries, page content, and credentials are not sent. Do not enable if you do not want browsing hostnames disclosed to these providers.</p>
+          <div id="public-lookup-status" aria-live="polite">Public lookups are off.</div>
+        </section>
+        <div class="section-heading"><h3>Public domain intelligence</h3><span>Passive results · no URLs are opened</span></div>
+        <div class="data-list" id="public-lookup-results"><p class="empty-state">Enable public lookups to query DNS and RDAP for observed public hosts.</p></div>
+        <section class="section">
+        <div class="section-heading"><h3>Observed domains and origins</h3><span>Paths and query strings are never displayed</span></div>
+        <div class="domain-list" id="domain-list"><p class="empty-state">No origin evidence yet.</p></div>
+        </section>
+      </section>
+
+      <section class="view-panel" data-panel="redirects" role="tabpanel" hidden>
+        <div class="section-heading"><h3>Observed redirects</h3><span>Captured events only; earlier redirects may be missing</span></div>
+        <div class="data-list" id="redirect-list"><p class="empty-state">No redirect events recorded for this document.</p></div>
+      </section>
+
+      <section class="view-panel" data-panel="evidence" role="tabpanel" hidden>
+        <div class="section-heading"><h3>Evidence and coverage</h3><span>Decision evidence and link scan results</span></div>
+        <div class="details-grid" id="evidence-grid"></div>
+        <div class="section"><h3>Link scan findings</h3><div class="data-list" id="link-findings"></div></div>
+      </section>
+
+      <section class="view-panel" data-panel="protection" role="tabpanel" hidden>
+        <div class="section-heading"><h3>Protection status</h3><span>Recommendation is distinct from enforced action</span></div>
+        <div class="details-grid" id="protection-details"></div>
+        <p class="notice" id="protection-caveat">The UI will only say a page or submission was blocked when an enforcement outcome is recorded.</p>
+      </section>
+
+      <section class="view-panel" data-panel="timeline" role="tabpanel" hidden>
+        <div class="section-heading"><h3>Current tab timeline</h3><span>Most recent sanitized events</span></div>
+        <ol class="timeline" id="timeline-list"><li class="empty-state">No events recorded for this document yet.</li></ol>
+      </section>
+
+      <div class="export-row">
+        <button type="button" id="return-to-safety">Return to selected tab</button>
+        <button type="button" class="button-primary" id="export-report">Export redacted JSON</button>
+      </div>
+      <p class="notice" id="privacy-note">Live view of extension-collected sanitized browser metadata. No page text, field values, or URL paths and queries are included.</p>
+    </main>
+    <footer id="footer-status">Live data updates when tabs change, navigations complete, or relevant page structure changes.</footer>
+  </div>
+  <script type="module" src="investigation-preview.ts"></script>
+</body>
+</html>
